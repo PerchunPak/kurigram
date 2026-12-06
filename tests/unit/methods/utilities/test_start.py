@@ -64,6 +64,8 @@ async def test_start_rebuilds_everything_that_binds_to_a_loop(
         client.save_file_semaphore,
         client.get_file_semaphore,
         client.updates_watchdog_event,
+        client.common_updates_lock,
+        client.recover_gaps_lock,
         client.message_cache._lock,
         client.topic_cache._lock,
     ]
@@ -76,6 +78,8 @@ async def test_start_rebuilds_everything_that_binds_to_a_loop(
         client.save_file_semaphore,
         client.get_file_semaphore,
         client.updates_watchdog_event,
+        client.common_updates_lock,
+        client.recover_gaps_lock,
         client.message_cache._lock,
         client.topic_cache._lock,
     ]

@@ -498,6 +498,13 @@ class Client(Methods):
         self.updates_watchdog_event = asyncio.Event()
         self.last_update_time = datetime.now()
 
+        # `handle_updates` runs as one task per packet, so two packets of the common
+        #  sequence would otherwise both compare against the `seq` stored before either.
+        self.common_updates_lock = asyncio.Lock()
+        # Two recoveries reading the same stored state would fetch, and dispatch, the
+        #  same difference twice.
+        self.recover_gaps_lock = asyncio.Lock()
+
         # `start()` records the loop it is running on, and `pyrogram/sync.py` is the one
         #  reader: a call arriving from a thread with no loop of its own reaches this one
         #  through `run_coroutine_threadsafe`, which takes the loop as an argument.
@@ -539,6 +546,9 @@ class Client(Methods):
         self.get_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
 
         self.updates_watchdog_event = asyncio.Event()
+
+        self.common_updates_lock = asyncio.Lock()
+        self.recover_gaps_lock = asyncio.Lock()
 
         self.message_cache.reset_lock()
         self.topic_cache.reset_lock()
@@ -929,105 +939,171 @@ class Client(Methods):
 
         return is_min
 
+    async def _apply_updates(
+        self,
+        updates: raw.types.Updates | raw.types.UpdatesCombined,
+        *,
+        channels_only: bool = False,
+    ) -> None:
+        """Store the state each update of a packet carries and queue the update.
+
+        With ``channels_only``, only the updates that carry the ``pts`` of a channel are
+        applied: a fetched difference has already delivered the rest.
+        """
+        is_min = any(
+            (
+                await self.fetch_peers(updates.users),
+                await self.fetch_peers(updates.chats),
+            )
+        )
+
+        users = {u.id: u for u in updates.users}
+        chats = {c.id: c for c in updates.chats}
+
+        for update in updates.updates:
+            channel_id = getattr(
+                getattr(getattr(update, "message", None), "peer_id", None), "channel_id", None
+            ) or getattr(update, "channel_id", None)
+
+            pts = getattr(update, "pts", None)
+            qts = getattr(update, "qts", None)
+            state_id = utils.get_channel_id(channel_id) if channel_id else 0
+
+            if channels_only and not (state_id and pts is not None):
+                continue
+
+            if isinstance(update, raw.types.UpdateChannelTooLong):
+                # Telegram queued more updates for the channel than it pushes, and they
+                #  are fetched from the stored state onwards. The `pts` of this update
+                #  is where to start only when no state is stored for the channel;
+                #  writing it over a stored one would skip the very updates to fetch.
+                #  https://core.telegram.org/constructor/updateChannelTooLong
+                if pts is not None and not await self.storage.get_update_states(state_id):
+                    await self.storage.set_update_state(
+                        UpdateState(state_id, pts, None, None, None)
+                    )
+
+                await self.recover_gaps(state_id)
+            elif pts is not None or qts is not None:
+                await self.storage.set_update_state(
+                    UpdateState(
+                        state_id,
+                        pts,
+                        qts,
+                        None,
+                        None,
+                    )
+                )
+
+            if isinstance(update, raw.types.UpdateNewChannelMessage) and is_min:
+                message = update.message
+
+                if not isinstance(message, raw.types.MessageEmpty):
+                    try:
+                        diff = await self.invoke(
+                            raw.functions.updates.GetChannelDifference(
+                                channel=await self.resolve_peer(utils.get_channel_id(channel_id)),
+                                filter=raw.types.ChannelMessagesFilter(
+                                    ranges=[
+                                        raw.types.MessageRange(
+                                            min_id=update.message.id, max_id=update.message.id
+                                        )
+                                    ]
+                                ),
+                                pts=update.pts - update.pts_count,
+                                # The filter asks for this one message, so the limit
+                                #  only has to be valid: Telegram caps it at 100000,
+                                #  which the `pts` of a busy channel exceeds, and asks
+                                #  a user account for 10 to 100.
+                                #  https://core.telegram.org/method/updates.getChannelDifference
+                                limit=100,
+                                force=False,
+                            )
+                        )
+                    # The difference only fills in the min peers, so the update is
+                    #  dispatched with what is known when it fails. `Session.invoke()`
+                    #  retries a 500 such as `PERSISTENT_TIMESTAMP_OUTDATED` and then
+                    #  raises `TimeoutError` instead, which would otherwise escape and
+                    #  drop this update together with the rest of the batch.
+                    except (
+                        ChannelPrivate,
+                        PersistentTimestampOutdated,
+                        PersistentTimestampInvalid,
+                        TimeoutError,
+                    ):
+                        pass
+                    else:
+                        if not isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
+                            users.update({u.id: u for u in diff.users})
+                            chats.update({c.id: c for c in diff.chats})
+
+            self.dispatcher.enqueue(
+                update,
+                users=users,
+                chats=chats,
+            )
+
+    async def _apply_in_sequence(
+        self, updates: raw.types.Updates | raw.types.UpdatesCombined
+    ) -> None:
+        """Apply a packet of the common sequence once, and recover the packets missed before it.
+
+        A packet takes the stored ``seq`` from ``seq_start - 1`` to ``seq``. A plain
+        ``Updates`` holds a single update, so its ``seq_start`` is its ``seq``.
+        https://core.telegram.org/api/updates
+        """
+        seq_start = (
+            updates.seq_start if isinstance(updates, raw.types.UpdatesCombined) else updates.seq
+        )
+        local_seq = await self._common_seq()
+
+        # The stored `seq` moves only once the whole packet is applied, so a packet that
+        #  starts at or below it was applied, all of it.
+        if local_seq is not None and local_seq + 1 > seq_start:
+            log.debug("Skipping updates %s-%s, already applied", seq_start, updates.seq)
+            return
+
+        # Before the dispatcher starts, a fetched difference would be dropped, and the
+        #  recovery `Dispatcher.start()` runs covers the gap from the stored `pts` and `date`,
+        #  which `seq` does not enter.
+        if (
+            local_seq is not None
+            and local_seq + 1 < seq_start
+            and self.dispatcher._accepting_updates
+        ):
+            log.info("Gap in the common updates, %s missing", seq_start - local_seq - 1)
+            await self.recover_gaps(0)
+
+            # The difference ends at the current state, so it holds this packet's updates
+            #  too, except the ones of a channel: each channel has a sequence of its own.
+            #  Where it could not be fetched, the stored `seq` is still behind this packet.
+            covered_seq = await self._common_seq()
+
+            if covered_seq is not None and covered_seq >= updates.seq:
+                await self._apply_updates(updates, channels_only=True)
+                return
+
+        await self._apply_updates(updates)
+        await self.storage.set_update_state(UpdateState(0, None, None, updates.date, updates.seq))
+
+    async def _common_seq(self) -> int | None:
+        states = await self.storage.get_update_states(0)
+
+        return states[0].seq if states else None
+
     async def handle_updates(self, updates):
         self.last_update_time = datetime.now()
 
         if isinstance(updates, (raw.types.Updates, raw.types.UpdatesCombined)):
-            is_min = any(
-                (
-                    await self.fetch_peers(updates.users),
-                    await self.fetch_peers(updates.chats),
-                )
-            )
-
-            users = {u.id: u for u in updates.users}
-            chats = {c.id: c for c in updates.chats}
-
-            for update in updates.updates:
-                channel_id = getattr(
-                    getattr(getattr(update, "message", None), "peer_id", None), "channel_id", None
-                ) or getattr(update, "channel_id", None)
-
-                pts = getattr(update, "pts", None)
-                qts = getattr(update, "qts", None)
-                state_id = utils.get_channel_id(channel_id) if channel_id else 0
-
-                if isinstance(update, raw.types.UpdateChannelTooLong):
-                    # Telegram queued more updates for the channel than it pushes, and they
-                    #  are fetched from the stored state onwards. The `pts` of this update
-                    #  is where to start only when no state is stored for the channel;
-                    #  writing it over a stored one would skip the very updates to fetch.
-                    #  https://core.telegram.org/constructor/updateChannelTooLong
-                    if pts is not None and not await self.storage.get_update_states(state_id):
-                        await self.storage.set_update_state(
-                            UpdateState(state_id, pts, None, None, None)
-                        )
-
-                    await self.recover_gaps(state_id)
-                elif pts is not None or qts is not None:
-                    await self.storage.set_update_state(
-                        UpdateState(
-                            state_id,
-                            pts,
-                            qts,
-                            None,
-                            None,
-                        )
-                    )
-
-                if isinstance(update, raw.types.UpdateNewChannelMessage) and is_min:
-                    message = update.message
-
-                    if not isinstance(message, raw.types.MessageEmpty):
-                        try:
-                            diff = await self.invoke(
-                                raw.functions.updates.GetChannelDifference(
-                                    channel=await self.resolve_peer(
-                                        utils.get_channel_id(channel_id)
-                                    ),
-                                    filter=raw.types.ChannelMessagesFilter(
-                                        ranges=[
-                                            raw.types.MessageRange(
-                                                min_id=update.message.id, max_id=update.message.id
-                                            )
-                                        ]
-                                    ),
-                                    pts=update.pts - update.pts_count,
-                                    # The filter asks for this one message, so the limit
-                                    #  only has to be valid: Telegram caps it at 100000,
-                                    #  which the `pts` of a busy channel exceeds, and asks
-                                    #  a user account for 10 to 100.
-                                    #  https://core.telegram.org/method/updates.getChannelDifference
-                                    limit=100,
-                                    force=False,
-                                )
-                            )
-                        # The difference only fills in the min peers, so the update is
-                        #  dispatched with what is known when it fails. `Session.invoke()`
-                        #  retries a 500 such as `PERSISTENT_TIMESTAMP_OUTDATED` and then
-                        #  raises `TimeoutError` instead, which would otherwise escape and
-                        #  drop this update together with the rest of the batch.
-                        except (
-                            ChannelPrivate,
-                            PersistentTimestampOutdated,
-                            PersistentTimestampInvalid,
-                            TimeoutError,
-                        ):
-                            pass
-                        else:
-                            if not isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
-                                users.update({u.id: u for u in diff.users})
-                                chats.update({c.id: c for c in diff.chats})
-
-                self.dispatcher.enqueue(
-                    update,
-                    users=users,
-                    chats=chats,
-                )
-
-            await self.storage.set_update_state(
-                UpdateState(0, None, None, updates.date, updates.seq)
-            )
+            # A packet with a `seq` of 0 is outside the common sequence and is applied as it
+            #  comes. Its `seq` is no position in that sequence, so it is not stored.
+            #  https://core.telegram.org/api/updates
+            if updates.seq == 0:
+                await self._apply_updates(updates)
+                await self.storage.set_update_state(UpdateState(0, None, None, updates.date, None))
+            else:
+                async with self.common_updates_lock:
+                    await self._apply_in_sequence(updates)
         elif isinstance(updates, (raw.types.UpdateShortMessage, raw.types.UpdateShortChatMessage)):
             await self.storage.set_update_state(
                 UpdateState(0, updates.pts, None, updates.date, None)

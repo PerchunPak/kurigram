@@ -102,7 +102,10 @@ class Start:
             state = await self.invoke(raw.functions.updates.GetState())
             local_state = await self.storage.get_update_states(0)
 
-            if not local_state:
+            # Skipping what arrived offline is starting from the current state. A stored one
+            #  left behind would read as a gap in the first packet of the common sequence,
+            #  and recovering it would deliver the very updates skipped.
+            if not local_state or self.skip_updates:
                 await self.storage.set_update_state(
                     UpdateState(0, state.pts, state.qts, state.date, state.seq)
                 )

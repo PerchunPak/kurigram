@@ -56,143 +56,148 @@ class RecoverGaps:
         Returns:
             ``tuple``: The number of recovered messages and other updates is returned.
         """
-        message_updates_counter = 0
-        other_updates_counter = 0
+        # Reads the stored states inside the lock, so a recovery queued behind another
+        #  starts from where that one left off.
+        async with self.recover_gaps_lock:
+            message_updates_counter = 0
+            other_updates_counter = 0
 
-        states = await self.storage.get_update_states(ids)
+            states = await self.storage.get_update_states(ids)
 
-        if not states:
-            log.info("No states found, skipping recovery")
-            return (message_updates_counter, other_updates_counter)
+            if not states:
+                log.info("No states found, skipping recovery")
+                return (message_updates_counter, other_updates_counter)
 
-        log.info("Started gaps recovering...")
+            log.info("Started gaps recovering...")
 
-        for local_state in states:
-            id = local_state.id
-            local_pts = local_state.pts
-            local_qts = local_state.qts
-            local_date = local_state.date
-            local_seq = local_state.seq
+            for local_state in states:
+                id = local_state.id
+                local_pts = local_state.pts
+                local_qts = local_state.qts
+                local_date = local_state.date
+                local_seq = local_state.seq
 
-            # Kurigram does not support recovering gaps for secret chats, so we skip them for now.
-            if local_pts is None:
-                continue
+                # Kurigram does not support recovering gaps for secret chats, so we skip them for now.
+                if local_pts is None:
+                    continue
 
-            state_deleted = False
+                state_deleted = False
 
-            while True:
-                request_pts = local_pts
+                while True:
+                    request_pts = local_pts
 
-                try:
-                    diff = await self.invoke(
-                        raw.functions.updates.GetChannelDifference(
-                            channel=await self.resolve_peer(id),
-                            filter=raw.types.ChannelMessagesFilterEmpty(),
-                            pts=request_pts,
-                            limit=10000,
-                            force=False,
+                    try:
+                        diff = await self.invoke(
+                            raw.functions.updates.GetChannelDifference(
+                                channel=await self.resolve_peer(id),
+                                filter=raw.types.ChannelMessagesFilterEmpty(),
+                                pts=request_pts,
+                                limit=10000,
+                                force=False,
+                            )
+                            if id < ZERO_CHANNEL_ID
+                            else raw.functions.updates.GetDifference(
+                                pts=request_pts, date=local_date, qts=0
+                            )
                         )
-                        if id < ZERO_CHANNEL_ID
-                        else raw.functions.updates.GetDifference(
-                            pts=request_pts, date=local_date, qts=0
+                    except (ChannelPrivate, ChannelInvalid):
+                        await self.storage.delete_update_state(id)
+                        state_deleted = True
+                        break
+                    except (PersistentTimestampOutdated, PersistentTimestampInvalid):
+                        continue
+
+                    if isinstance(diff, raw.types.updates.DifferenceEmpty):
+                        await self.storage.set_update_state(
+                            UpdateState(id, local_pts, local_qts, diff.date, diff.seq)
                         )
-                    )
-                except (ChannelPrivate, ChannelInvalid):
-                    await self.storage.delete_update_state(id)
-                    state_deleted = True
-                    break
-                except (PersistentTimestampOutdated, PersistentTimestampInvalid):
+                        break
+
+                    if isinstance(diff, raw.types.updates.DifferenceTooLong):
+                        local_pts = diff.pts
+                        await self.storage.set_update_state(
+                            UpdateState(id, local_pts, local_qts, local_date, local_seq)
+                        )
+                        continue
+
+                    if isinstance(diff, raw.types.updates.Difference):
+                        local_pts = diff.state.pts
+                        local_date = diff.state.date
+                        local_seq = diff.state.seq
+                    elif isinstance(diff, raw.types.updates.DifferenceSlice):
+                        new_pts = diff.intermediate_state.pts
+                        no_progress = new_pts == request_pts
+                        local_pts = new_pts
+                        local_date = diff.intermediate_state.date
+                        local_seq = diff.intermediate_state.seq
+                    elif isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
+                        await self.storage.set_update_state(
+                            UpdateState(id, diff.pts, local_qts, local_date, local_seq)
+                        )
+                        break
+                    elif isinstance(diff, raw.types.updates.ChannelDifferenceTooLong):
+                        local_pts = diff.dialog.pts
+                        await self.storage.set_update_state(
+                            UpdateState(id, local_pts, local_qts, local_date, local_seq)
+                        )
+                        # The updates up to `local_pts` are skipped for good, so this is the
+                        #  only word a handler gets that the channel has to be read again.
+                        self.dispatcher.enqueue(
+                            diff,
+                            users={i.id: i for i in diff.users},
+                            chats={i.id: i for i in diff.chats},
+                        )
+                        continue
+                    elif isinstance(diff, raw.types.updates.ChannelDifference):
+                        local_pts = diff.pts
+
+                    users = {i.id: i for i in diff.users}
+                    chats = {i.id: i for i in diff.chats}
+
+                    for message in diff.new_messages:
+                        self.dispatcher.enqueue(
+                            raw.types.UpdateNewMessage(
+                                message=message,
+                                pts=local_pts,
+                                pts_count=-1,
+                            ),
+                            users=users,
+                            chats=chats,
+                        )
+                        message_updates_counter += 1
+
+                    for update in diff.other_updates:
+                        self.dispatcher.enqueue(
+                            update,
+                            users=users,
+                            chats=chats,
+                        )
+                        other_updates_counter += 1
+
+                    if isinstance(diff, raw.types.updates.Difference):
+                        break
+
+                    if isinstance(diff, raw.types.updates.ChannelDifference) and diff.final:
+                        break
+
+                    if isinstance(diff, raw.types.updates.DifferenceSlice) and no_progress:
+                        break
+
+                if state_deleted:
                     continue
 
-                if isinstance(diff, raw.types.updates.DifferenceEmpty):
-                    await self.storage.set_update_state(
-                        UpdateState(id, local_pts, local_qts, diff.date, diff.seq)
-                    )
-                    break
+                await self.storage.set_update_state(
+                    UpdateState(id, local_pts, local_qts, local_date, local_seq)
+                )
 
-                if isinstance(diff, raw.types.updates.DifferenceTooLong):
-                    local_pts = diff.pts
-                    await self.storage.set_update_state(
-                        UpdateState(id, local_pts, local_qts, local_date, local_seq)
-                    )
-                    continue
+            await self.storage.save()
 
-                if isinstance(diff, raw.types.updates.Difference):
-                    local_pts = diff.state.pts
-                    local_date = diff.state.date
-                    local_seq = diff.state.seq
-                elif isinstance(diff, raw.types.updates.DifferenceSlice):
-                    new_pts = diff.intermediate_state.pts
-                    no_progress = new_pts == request_pts
-                    local_pts = new_pts
-                    local_date = diff.intermediate_state.date
-                    local_seq = diff.intermediate_state.seq
-                elif isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
-                    await self.storage.set_update_state(
-                        UpdateState(id, diff.pts, local_qts, local_date, local_seq)
-                    )
-                    break
-                elif isinstance(diff, raw.types.updates.ChannelDifferenceTooLong):
-                    local_pts = diff.dialog.pts
-                    await self.storage.set_update_state(
-                        UpdateState(id, local_pts, local_qts, local_date, local_seq)
-                    )
-                    # The updates up to `local_pts` are skipped for good, so this is the
-                    #  only word a handler gets that the channel has to be read again.
-                    self.dispatcher.enqueue(
-                        diff,
-                        users={i.id: i for i in diff.users},
-                        chats={i.id: i for i in diff.chats},
-                    )
-                    continue
-                elif isinstance(diff, raw.types.updates.ChannelDifference):
-                    local_pts = diff.pts
-
-                users = {i.id: i for i in diff.users}
-                chats = {i.id: i for i in diff.chats}
-
-                for message in diff.new_messages:
-                    self.dispatcher.enqueue(
-                        raw.types.UpdateNewMessage(
-                            message=message,
-                            pts=local_pts,
-                            pts_count=-1,
-                        ),
-                        users=users,
-                        chats=chats,
-                    )
-                    message_updates_counter += 1
-
-                for update in diff.other_updates:
-                    self.dispatcher.enqueue(
-                        update,
-                        users=users,
-                        chats=chats,
-                    )
-                    other_updates_counter += 1
-
-                if isinstance(diff, raw.types.updates.Difference):
-                    break
-
-                if isinstance(diff, raw.types.updates.ChannelDifference) and diff.final:
-                    break
-
-                if isinstance(diff, raw.types.updates.DifferenceSlice) and no_progress:
-                    break
-
-            if state_deleted:
-                continue
-
-            await self.storage.set_update_state(
-                UpdateState(id, local_pts, local_qts, local_date, local_seq)
+            log.info(
+                "Recovered %s messages and %s updates",
+                message_updates_counter,
+                other_updates_counter,
             )
-
-        await self.storage.save()
-
-        log.info(
-            "Recovered %s messages and %s updates", message_updates_counter, other_updates_counter
-        )
-        return (message_updates_counter, other_updates_counter)
+            return (message_updates_counter, other_updates_counter)
 
     async def _seed_channel_states(self: pyrogram.Client) -> None:
         """Write the current state of every joined channel on a session that knows none.
