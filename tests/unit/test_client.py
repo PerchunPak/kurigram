@@ -243,6 +243,18 @@ def test_an_invalid_proxy_is_refused_at_the_assignment() -> None:
         client.proxy = {"scheme": "quic", "hostname": "11.22.33.44", "port": 443}
 
 
+def test_extra_is_a_dict_of_its_own_unless_one_is_given() -> None:
+    given = {"database": object()}
+
+    assert Client(name="extra_probe", in_memory=True, extra=given).extra is given
+
+    # One shared default would hand what an application put on one client to every other.
+    first = Client(name="extra_probe", in_memory=True)
+    first.extra["key"] = "value"
+
+    assert Client(name="extra_probe", in_memory=True).extra == {}
+
+
 _CHUNK_SIZE: Final[int] = 1024 * 1024
 
 # Three full chunks and a half, so the loop only ends early if something ends it.

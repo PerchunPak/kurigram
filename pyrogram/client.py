@@ -293,6 +293,11 @@ class Client(Methods):
             Additional initConnection parameters.
             For now, only the tz_offset field is supported, for specifying timezone offset in seconds.
             A dict is converted on connect; an already built JSONValue is sent as it is.
+
+        extra (``dict``, *optional*):
+            Anything the application wants to carry on the client, e.g. to reach it from
+            a handler. The client itself never reads it.
+            Defaults to an empty dict.
     """
 
     APP_VERSION = f"Kurigram {__version__}"
@@ -379,6 +384,7 @@ class Client(Methods):
         init_connection_params: dict | raw.base.JSONValue | None = None,
         connection_factory: type[Connection] = Connection,
         protocol_factory: type[TCP] = TCPAbridged,
+        extra: dict[Any, Any] | None = None,
     ):
         super().__init__()
 
@@ -425,6 +431,7 @@ class Client(Methods):
         self.init_connection_params = init_connection_params
         self.connection_factory = connection_factory
         self.protocol_factory = protocol_factory
+        self.extra: dict[Any, Any] = {} if extra is None else extra
 
         self.executor = ThreadPoolExecutor(self.workers, thread_name_prefix="Handler")
 
