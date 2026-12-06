@@ -28,6 +28,7 @@ from .business_intro import BusinessIntro
 from .business_recipients import BusinessRecipients
 from .business_weekly_open import BusinessWeeklyOpen
 from .business_working_hours import BusinessWorkingHours
+from .channel_difference_too_long import ChannelDifferenceTooLong
 from .chat import Chat
 from .chat_share_theme import ChatShareTheme, ChatShareThemeEmoji, ChatShareThemeUniqueGift
 from .chat_share_theme_backdrop import ChatShareThemeBackdrop
@@ -159,6 +160,7 @@ __all__ = [
     "BusinessRecipients",
     "BusinessWeeklyOpen",
     "BusinessWorkingHours",
+    "ChannelDifferenceTooLong",
     "Chat",
     "ChatShareTheme",
     "ChatShareThemeBackdrop",

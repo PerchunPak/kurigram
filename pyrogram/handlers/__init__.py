@@ -21,6 +21,7 @@
 from .business_connection_handler import BusinessConnectionHandler
 from .business_message_handler import BusinessMessageHandler
 from .callback_query_handler import CallbackQueryHandler
+from .channel_difference_too_long_handler import ChannelDifferenceTooLongHandler
 from .chat_boost_handler import ChatBoostHandler
 from .chat_join_request_handler import ChatJoinRequestHandler
 from .chat_member_updated_handler import ChatMemberUpdatedHandler
@@ -56,6 +57,7 @@ __all__ = [
     "BusinessConnectionHandler",
     "BusinessMessageHandler",
     "CallbackQueryHandler",
+    "ChannelDifferenceTooLongHandler",
     "ChatBoostHandler",
     "ChatJoinRequestHandler",
     "ChatMemberUpdatedHandler",

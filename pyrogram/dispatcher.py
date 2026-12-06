@@ -32,6 +32,7 @@ from pyrogram.handlers import (
     BusinessConnectionHandler,
     BusinessMessageHandler,
     CallbackQueryHandler,
+    ChannelDifferenceTooLongHandler,
     ChatBoostHandler,
     ChatJoinRequestHandler,
     ChatMemberUpdatedHandler,
@@ -102,6 +103,7 @@ from pyrogram.raw.types import (
     UpdateUserStatus,
     UpdateUserTyping,
 )
+from pyrogram.raw.types.updates import ChannelDifferenceTooLong
 
 log = logging.getLogger(__name__)
 
@@ -147,6 +149,9 @@ class Dispatcher:
     MANAGED_BOT_UPDATES = (UpdateManagedBot,)
     GUEST_MESSAGE_UPDATES = (UpdateBotGuestChatQuery,)
     USER_TYPING_UPDATES = (UpdateUserTyping, UpdateChatUserTyping, UpdateChannelUserTyping)
+    # Not an update Telegram pushes: `recover_gaps` queues the difference itself when a
+    #  channel has more missed updates than can be recovered.
+    CHANNEL_DIFFERENCE_TOO_LONG_UPDATES = (ChannelDifferenceTooLong,)
 
     def __init__(self, client: pyrogram.Client):
         self.client = client
@@ -154,7 +159,12 @@ class Dispatcher:
         self.handler_worker_tasks: list[asyncio.Task[None]] = []
 
         self.updates_queue: asyncio.Queue[
-            tuple[raw.base.Update, dict[int, raw.base.User], dict[int, raw.base.Chat]] | None
+            tuple[
+                raw.base.Update | ChannelDifferenceTooLong,
+                dict[int, raw.base.User],
+                dict[int, raw.base.Chat],
+            ]
+            | None
         ] = asyncio.Queue()
         self.groups: dict[int, list[Handler[Any]]] = {}
 
@@ -354,6 +364,14 @@ class Dispatcher:
                 )
             return (None, type(None))
 
+        async def channel_difference_too_long_parser(update, users, chats):
+            return (
+                await pyrogram.types.ChannelDifferenceTooLong._parse(
+                    self.client, update, users, chats
+                ),
+                ChannelDifferenceTooLongHandler,
+            )
+
         self.update_parsers = {
             Dispatcher.NEW_MESSAGE_UPDATES: message_parser,
             Dispatcher.EDIT_MESSAGE_UPDATES: edited_message_parser,
@@ -381,6 +399,7 @@ class Dispatcher:
             Dispatcher.MANAGED_BOT_UPDATES: managed_bot_parser,
             Dispatcher.GUEST_MESSAGE_UPDATES: guest_message_parser,
             Dispatcher.USER_TYPING_UPDATES: user_typing_parser,
+            Dispatcher.CHANNEL_DIFFERENCE_TOO_LONG_UPDATES: channel_difference_too_long_parser,
         }
 
         self.update_parsers = {
@@ -442,7 +461,7 @@ class Dispatcher:
 
     def enqueue(
         self,
-        update: raw.base.Update,
+        update: raw.base.Update | ChannelDifferenceTooLong,
         *,
         users: dict[int, raw.base.User],
         chats: dict[int, raw.base.Chat],

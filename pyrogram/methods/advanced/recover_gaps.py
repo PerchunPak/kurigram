@@ -137,6 +137,13 @@ class RecoverGaps:
                     await self.storage.set_update_state(
                         UpdateState(id, local_pts, local_qts, local_date, local_seq)
                     )
+                    # The updates up to `local_pts` are skipped for good, so this is the
+                    #  only word a handler gets that the channel has to be read again.
+                    self.dispatcher.enqueue(
+                        diff,
+                        users={i.id: i for i in diff.users},
+                        chats={i.id: i for i in diff.chats},
+                    )
                     continue
                 elif isinstance(diff, raw.types.updates.ChannelDifference):
                     local_pts = diff.pts
