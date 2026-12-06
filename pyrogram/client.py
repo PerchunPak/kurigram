@@ -986,7 +986,12 @@ class Client(Methods):
                                         ]
                                     ),
                                     pts=update.pts - update.pts_count,
-                                    limit=update.pts,
+                                    # The filter asks for this one message, so the limit
+                                    #  only has to be valid: Telegram caps it at 100000,
+                                    #  which the `pts` of a busy channel exceeds, and asks
+                                    #  a user account for 10 to 100.
+                                    #  https://core.telegram.org/method/updates.getChannelDifference
+                                    limit=100,
                                     force=False,
                                 )
                             )

@@ -188,3 +188,51 @@ async def test_a_channel_too_long_with_nothing_to_start_from_requests_nothing(
     await client.handle_updates(_channel_too_long(pts=None))
 
     assert telegram.requested_from == []
+
+
+# Telegram's documented maximum for the `limit` of `updates.getChannelDifference`.
+#  https://core.telegram.org/method/updates.getChannelDifference
+_MAX_DIFFERENCE_LIMIT: Final[int] = 100000
+
+
+async def test_a_min_message_of_a_busy_channel_asks_for_a_valid_limit(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requested: list[raw.functions.updates.GetChannelDifference] = []
+
+    async def invoke(query: raw.core.TLObject, /) -> raw.core.TLObject:
+        assert isinstance(query, raw.functions.updates.GetChannelDifference)
+        requested.append(query)
+
+        return raw.types.updates.ChannelDifferenceEmpty(pts=query.pts, final=True)
+
+    monkeypatch.setattr(client, "invoke", invoke)
+    pts = _MAX_DIFFERENCE_LIMIT * 2
+
+    # A min user in the batch is what makes `handle_updates` ask for the difference.
+    await client.handle_updates(
+        raw.types.Updates(
+            updates=[
+                raw.types.UpdateNewChannelMessage(
+                    message=raw.types.Message(
+                        id=1,
+                        peer_id=raw.types.PeerChannel(channel_id=_CHANNEL_ID),
+                        date=1,
+                        message="",
+                        entities=[],
+                        restriction_reason=[],
+                    ),
+                    pts=pts,
+                    pts_count=1,
+                )
+            ],
+            users=[raw.types.User(id=1, min=True)],
+            chats=[_channel()],
+            date=1,
+            seq=1,
+        )
+    )
+
+    assert [query.pts for query in requested] == [pts - 1]
+    assert requested[0].limit <= _MAX_DIFFERENCE_LIMIT
