@@ -943,10 +943,21 @@ class Client(Methods):
 
                 pts = getattr(update, "pts", None)
                 qts = getattr(update, "qts", None)
+                state_id = utils.get_channel_id(channel_id) if channel_id else 0
 
-                if pts is not None or qts is not None:
-                    state_id = utils.get_channel_id(channel_id) if channel_id else 0
+                if isinstance(update, raw.types.UpdateChannelTooLong):
+                    # Telegram queued more updates for the channel than it pushes, and they
+                    #  are fetched from the stored state onwards. The `pts` of this update
+                    #  is where to start only when no state is stored for the channel;
+                    #  writing it over a stored one would skip the very updates to fetch.
+                    #  https://core.telegram.org/constructor/updateChannelTooLong
+                    if pts is not None and not await self.storage.get_update_states(state_id):
+                        await self.storage.set_update_state(
+                            UpdateState(state_id, pts, None, None, None)
+                        )
 
+                    await self.recover_gaps(state_id)
+                elif pts is not None or qts is not None:
                     await self.storage.set_update_state(
                         UpdateState(
                             state_id,
@@ -956,9 +967,6 @@ class Client(Methods):
                             None,
                         )
                     )
-
-                if isinstance(update, raw.types.UpdateChannelTooLong):
-                    log.info(update)
 
                 if isinstance(update, raw.types.UpdateNewChannelMessage) and is_min:
                     message = update.message

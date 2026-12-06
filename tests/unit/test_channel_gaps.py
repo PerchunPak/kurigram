@@ -18,11 +18,12 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Kurigram. If not, see <https://www.gnu.org/licenses/>.
 
-"""A channel whose missed updates cannot be recovered one by one is still accounted for.
+"""Gaps in the updates of a channel are recovered, and the ones that cannot be are reported.
 
-Telegram answers `updates.getChannelDifference` with `channelDifferenceTooLong` once the gap
-is too wide. Recovery used to skip that gap without a word, so the application never learned
-that it had to read the channel again.
+Telegram answers `updates.getChannelDifference` with `channelDifferenceTooLong` once a gap is
+too wide, and pushes `updateChannelTooLong` when it has more for a channel than it will send.
+The first used to be skipped without a word and the second ended in a log line, so the
+application never learned that a channel had to be read again.
 """
 
 from __future__ import annotations as _annotations
@@ -146,3 +147,44 @@ async def test_a_difference_too_long_reaches_its_handler(
     assert await client.storage.get_update_states(_PEER_ID) == [
         UpdateState(_PEER_ID, _CURRENT_PTS, None, None, None)
     ]
+
+
+def _channel_too_long(*, pts: int | None) -> raw.types.Updates:
+    return raw.types.Updates(
+        updates=[raw.types.UpdateChannelTooLong(channel_id=_CHANNEL_ID, pts=pts)],
+        users=[],
+        chats=[],
+        date=1,
+        seq=1,
+    )
+
+
+async def test_a_channel_too_long_is_recovered_from_the_local_state(
+    client: Client,
+    telegram: _Telegram,
+) -> None:
+    await client.storage.set_update_state(UpdateState(_PEER_ID, _LOCAL_PTS, None, None, None))
+
+    # The `pts` of the update is ahead of the local one, and starting from it would skip
+    #  everything in between.
+    await client.handle_updates(_channel_too_long(pts=_LOCAL_PTS + 1))
+
+    assert telegram.requested_from[0] == _LOCAL_PTS
+
+
+async def test_a_channel_too_long_without_a_local_state_starts_from_its_own(
+    client: Client,
+    telegram: _Telegram,
+) -> None:
+    await client.handle_updates(_channel_too_long(pts=_CURRENT_PTS))
+
+    assert telegram.requested_from == [_CURRENT_PTS]
+
+
+async def test_a_channel_too_long_with_nothing_to_start_from_requests_nothing(
+    client: Client,
+    telegram: _Telegram,
+) -> None:
+    await client.handle_updates(_channel_too_long(pts=None))
+
+    assert telegram.requested_from == []
