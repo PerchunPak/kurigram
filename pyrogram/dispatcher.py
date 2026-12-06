@@ -431,6 +431,7 @@ class Dispatcher:
             log.info("Started %s HandlerTasks", self.client.workers)
 
             if not self.client.skip_updates:
+                await self.client._seed_channel_states()
                 await self.client.recover_gaps()
 
     async def stop(self, clear_handlers: bool = True):

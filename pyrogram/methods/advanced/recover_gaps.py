@@ -32,7 +32,7 @@ from pyrogram.errors import (
     PersistentTimestampOutdated,
 )
 from pyrogram.storage import UpdateState
-from pyrogram.utils import ZERO_CHANNEL_ID
+from pyrogram.utils import ZERO_CHANNEL_ID, get_peer_id
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -193,3 +193,24 @@ class RecoverGaps:
             "Recovered %s messages and %s updates", message_updates_counter, other_updates_counter
         )
         return (message_updates_counter, other_updates_counter)
+
+    async def _seed_channel_states(self: pyrogram.Client) -> None:
+        """Write the current state of every joined channel on a session that knows none.
+
+        A state is otherwise only written once a chat sends an update, so a channel that
+        stays quiet until the client goes offline would have nothing to recover from.
+        """
+        # The common state, id 0, is the one a session has without knowing any channel.
+        #  A bot has no dialog list to read the channels from.
+        if await self.storage.is_bot() or len(await self.storage.get_update_states()) > 1:
+            return
+
+        async for dialog in self.get_dialogs():
+            # Only the dialog of a channel carries a `pts`: every other chat shares the
+            #  common state.
+            if dialog.raw is None or dialog.raw.pts is None:
+                continue
+
+            await self.storage.set_update_state(
+                UpdateState(get_peer_id(dialog.raw.peer), dialog.raw.pts, None, None, None)
+            )

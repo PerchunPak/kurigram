@@ -236,3 +236,75 @@ async def test_a_min_message_of_a_busy_channel_asks_for_a_valid_limit(
 
     assert [query.pts for query in requested] == [pts - 1]
     assert requested[0].limit <= _MAX_DIFFERENCE_LIMIT
+
+
+async def _dialogs_of(client: Client, /) -> list[types.Dialog]:
+    user = raw.types.User(id=1, access_hash=1)
+
+    return [
+        await types.Dialog._parse(
+            client,
+            _dialog(raw.types.PeerChannel(channel_id=_CHANNEL_ID), pts=_CURRENT_PTS),
+            {},
+            {},
+            {_CHANNEL_ID: _channel()},
+        ),
+        await types.Dialog._parse(
+            client,
+            _dialog(raw.types.PeerUser(user_id=user.id), pts=None),
+            {},
+            {user.id: user},
+            {},
+        ),
+    ]
+
+
+@pytest.fixture
+async def client_with_dialogs(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Client:
+    dialogs = await _dialogs_of(client)
+
+    async def get_dialogs() -> AsyncGenerator[types.Dialog]:
+        for dialog in dialogs:
+            yield dialog
+
+    monkeypatch.setattr(client, "get_dialogs", get_dialogs)
+
+    return client
+
+
+async def test_a_session_that_knows_no_channel_is_given_the_state_of_each(
+    client_with_dialogs: Client,
+) -> None:
+    await client_with_dialogs._seed_channel_states()
+
+    # Only the channel: a private chat has no state of its own to write.
+    assert await client_with_dialogs.storage.get_update_states() == [
+        UpdateState(_PEER_ID, _CURRENT_PTS, None, None, None)
+    ]
+
+
+async def test_a_session_that_knows_a_channel_keeps_its_states(
+    client_with_dialogs: Client,
+) -> None:
+    known = [
+        UpdateState(0, 1, None, 1, 1),
+        UpdateState(_PEER_ID, _LOCAL_PTS, None, None, None),
+    ]
+    await client_with_dialogs.storage.set_update_state(known)
+
+    await client_with_dialogs._seed_channel_states()
+
+    assert sorted(
+        await client_with_dialogs.storage.get_update_states(), key=lambda state: state.id
+    ) == sorted(known, key=lambda state: state.id)
+
+
+async def test_a_bot_is_given_no_channel_states(client_with_dialogs: Client) -> None:
+    await client_with_dialogs.storage.is_bot(True)
+
+    await client_with_dialogs._seed_channel_states()
+
+    assert await client_with_dialogs.storage.get_update_states() == []
