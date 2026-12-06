@@ -234,6 +234,8 @@ class Client(Methods):
             Set a sleep threshold for flood wait exceptions happening globally in this client instance, below which any
             request that raises a flood wait will be automatically invoked again after sleeping for the required amount
             of time. Flood wait exceptions requiring higher waiting times will be raised.
+            Until a flood wait is over, no request of the same method is sent: each one waits it out the same
+            way, or raises at once when the time left is above this threshold.
             Defaults to Session.SLEEP_THRESHOLD.
 
         retry_delay (``float``, *optional*):
@@ -458,6 +460,11 @@ class Client(Methods):
         self.session: Session | None = None
 
         self.business_connections = {}
+
+        # The `time.monotonic()` until which Telegram flood-limited each method, by the
+        #  name `Session.invoke` logs. It belongs to the account rather than to one
+        #  session, so it outlives a reconnect and covers every data center.
+        self.flood_wait_until: dict[str, float] = {}
 
         self.sessions = {}
         self.media_sessions = {}

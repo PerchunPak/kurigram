@@ -23,7 +23,9 @@ from __future__ import annotations as _annotations
 import asyncio
 import bisect
 import logging
+import math
 import os
+import time
 from enum import Enum, auto
 from hashlib import sha1
 from io import BytesIO
@@ -736,22 +738,25 @@ class Session:
                     f'Waited {self.WAIT_TIMEOUT}s to invoke "{query_name}", and {self} is not started'
                 ) from e
 
+            await self._wait_for_flood(query_name, sleep_threshold)
+
             try:
                 return await self.send(query, timeout=timeout)
             except (FloodWait, FloodPremiumWait) as e:
                 amount = e.seconds
 
-                if amount is None or amount > sleep_threshold >= 0:
+                if amount is None:
                     raise
 
-                log.warning(
-                    '[%s] Waiting for %s seconds before continuing (required by "%s")',
-                    self.client.name,
-                    amount,
-                    query_name,
+                flood_wait_until = self.client.flood_wait_until
+                flood_wait_until[query_name] = max(
+                    flood_wait_until.get(query_name, 0.0), time.monotonic() + amount
                 )
 
-                await asyncio.sleep(amount)
+                if amount > sleep_threshold >= 0:
+                    raise
+
+                # The next attempt sleeps it through in `_wait_for_flood`.
             except BadMsgNotification as e:
                 if e.code not in BadMsgNotification.RESENDABLE_CODES:
                     raise
@@ -778,6 +783,36 @@ class Session:
                 await asyncio.sleep(retry_delay)
 
         raise TimeoutError(f'Failed to invoke "{query_name}" after {retries} retries')
+
+    async def _wait_for_flood(self, query_name: str, sleep_threshold: float) -> None:
+        """Hold a method back until the last flood wait Telegram gave it is over.
+
+        Sending it earlier only costs another request: some methods have a daily
+        budget, e.g. `contacts.resolveUsername`, and a request Telegram refuses still
+        counts against it.
+        """
+        until = self.client.flood_wait_until.get(query_name)
+
+        if until is None:
+            return
+
+        left = until - time.monotonic()
+
+        if left <= 0:
+            _ = self.client.flood_wait_until.pop(query_name, None)
+            return
+
+        if left > sleep_threshold >= 0:
+            raise FloodWait(math.ceil(left))
+
+        log.warning(
+            '[%s] Waiting for %s seconds before continuing (required by "%s")',
+            self.client.name,
+            math.ceil(left),
+            query_name,
+        )
+
+        await asyncio.sleep(left)
 
     def __str__(self) -> str:
         return f"Session(dc_id={self.dc_id}, test_mode={self.test_mode}, is_media={self.is_media}, is_cdn={self.is_cdn}, state={self._state.name})"
