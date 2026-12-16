@@ -47,6 +47,7 @@ class _Session(Session):
         self.is_started = asyncio.Event()
         self.is_started.set()
         self.client = FakeClient()
+        self._auth_key_gone = asyncio.Event()
         self.seconds = seconds
         self.send_calls = 0
 
@@ -108,6 +109,7 @@ class _Telegram(Session):
     def __init__(self, client: FakeClient, floods: dict[str, list[int]]) -> None:
         self.is_started = asyncio.Event()
         self.is_started.set()
+        self._auth_key_gone = asyncio.Event()
         self.client = client
         self.floods = floods
         self.sent: list[str] = []
