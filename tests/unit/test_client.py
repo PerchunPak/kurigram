@@ -287,6 +287,7 @@ class Downloader:
 
     handle_download = Client.handle_download
     get_file = Client.get_file
+    max_concurrent_download_parts = Client.MAX_CONCURRENT_DOWNLOAD_PARTS
 
     def __init__(self, payload: bytes) -> None:
         self.payload = payload
@@ -360,6 +361,39 @@ async def test_stop_transmission_from_a_progress_callback_ends_a_download(
 
     # The `.temp` file is deleted with the abort, so nothing at all is left behind.
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+async def test_download_part_limit_must_be_positive(limit: int) -> None:
+    with pytest.raises(ValueError, match="max_concurrent_download_parts"):
+        Client("test", max_concurrent_download_parts=limit)
+
+
+@pytest.mark.parametrize("limit", [None, 1, 2])
+async def test_download_part_limit(monkeypatch: pytest.MonkeyPatch, limit: int | None) -> None:
+    client = (
+        Client("test") if limit is None else Client("test", max_concurrent_download_parts=limit)
+    )
+    expected = 8 if limit is None else limit
+    offsets = []
+    session = MediaSession(b"x" * _CHUNK_SIZE)
+
+    async def get_session(dc_id, *, is_media):
+        return session
+
+    async def invoke(query, *, sleep_threshold):
+        if query.offset:
+            offsets.append(query.offset)
+            await asyncio.Event().wait()
+        return await MediaSession.invoke(session, query, sleep_threshold=sleep_threshold)
+
+    monkeypatch.setattr(client, "get_session", get_session)
+    monkeypatch.setattr(session, "invoke", invoke)
+
+    async with aclosing(client.get_file(_document_file_id(), 10 * _CHUNK_SIZE)) as chunks:
+        await anext(chunks)
+        await asyncio.sleep(0)
+        assert offsets == [i * _CHUNK_SIZE for i in range(1, expected + 1)]
 
 
 @pytest.mark.parametrize("close_early", [False, True])

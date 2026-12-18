@@ -252,6 +252,11 @@ class Client(Methods):
             A value that is too high may result in network related issues.
             Defaults to 1.
 
+        max_concurrent_download_parts (``int``, *optional*):
+            Maximum number of 1 MiB parts to request at once per file.
+            Defaults to 8. Set to 1 for sequential downloads.
+            CDN downloads always request one part at a time.
+
         max_message_cache_size (``int``, *optional*):
             Set the maximum size of the message cache.
             Defaults to 1000.
@@ -336,6 +341,7 @@ class Client(Methods):
     STORAGE_SAVE_INTERVAL = 20
 
     MAX_CONCURRENT_TRANSMISSIONS = 1
+    MAX_CONCURRENT_DOWNLOAD_PARTS = 8
     MAX_MESSAGE_CACHE_SIZE = 1000
     MAX_TOPIC_CACHE_SIZE = 1000
     MAX_STICKER_SET_NAME_CACHE_SIZE = 250
@@ -391,8 +397,12 @@ class Client(Methods):
         connection_factory: type[Connection] = Connection,
         protocol_factory: type[TCP] = TCPAbridged,
         extra: dict[Any, Any] | None = None,
+        max_concurrent_download_parts: int = MAX_CONCURRENT_DOWNLOAD_PARTS,
     ):
         super().__init__()
+
+        if not isinstance(max_concurrent_download_parts, int) or max_concurrent_download_parts < 1:
+            raise ValueError("max_concurrent_download_parts must be a positive integer")
 
         self.name = name
         self.api_id = int(api_id) if api_id else None
@@ -425,6 +435,7 @@ class Client(Methods):
         self.retry_delay = retry_delay
         self.hide_password = hide_password
         self.max_concurrent_transmissions = max_concurrent_transmissions
+        self.max_concurrent_download_parts = max_concurrent_download_parts
         self.max_message_cache_size = max_message_cache_size
         self.max_topic_cache_size = max_topic_cache_size
         self.max_sticker_set_name_cache_size = max_sticker_set_name_cache_size
@@ -1532,7 +1543,6 @@ class Client(Methods):
                 r = await fetch_part(offset_bytes)
 
                 if isinstance(r, raw.types.upload.File):
-                    # Keep eight requests at most, and deliver their results in offset order.
                     prefetch_end = offset_bytes + total * chunk_size
                     if file_size:
                         prefetch_end = min(prefetch_end, file_size)
@@ -1545,7 +1555,10 @@ class Client(Methods):
                             finished = len(chunk) < chunk_size or current + 1 >= total
 
                             if not finished:
-                                while len(pending) < 8 and next_offset < prefetch_end:
+                                while (
+                                    len(pending) < self.max_concurrent_download_parts
+                                    and next_offset < prefetch_end
+                                ):
                                     pending.append(asyncio.create_task(fetch_part(next_offset)))
                                     next_offset += chunk_size
 
