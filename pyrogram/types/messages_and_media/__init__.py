@@ -154,6 +154,7 @@ from .rich_block import (
 from .rich_message import RichMessage
 from .rich_text import (
     RichText,
+    RichTextValue,
     RichTextAnchor,
     RichTextAnchorLink,
     RichTextBankCardNumber,
@@ -409,6 +410,7 @@ __all__ = [
     "RichBlockVoiceNote",
     "RichMessage",
     "RichText",
+    "RichTextValue",
     "RichTextAnchor",
     "RichTextAnchorLink",
     "RichTextBankCardNumber",

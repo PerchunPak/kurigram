@@ -230,7 +230,7 @@ class InputRichBlockParagraph(InputRichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ) -> None:
         super().__init__()
 
@@ -261,7 +261,7 @@ class InputRichBlockSectionHeading(InputRichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         size: int,
     ) -> None:
         super().__init__()
@@ -313,7 +313,7 @@ class InputRichBlockPreformatted(InputRichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         language: str | None = None,
     ) -> None:
         super().__init__()
@@ -343,7 +343,7 @@ class InputRichBlockFooter(InputRichBlock):
             Text of the block.
     """
 
-    def __init__(self, text: types.RichText) -> None:
+    def __init__(self, text: types.RichTextValue) -> None:
         super().__init__()
 
         self.text = text
@@ -480,7 +480,7 @@ class InputRichBlockBlockQuotation(InputRichBlock):
     def __init__(
         self,
         blocks: list[types.InputRichBlock],
-        credit: types.RichText | None = None,
+        credit: types.RichTextValue = None,
     ) -> None:
         super().__init__()
 
@@ -524,8 +524,8 @@ class InputRichBlockExpandableBlockQuotation(InputRichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
-        credit: types.RichText | None = None,
+        text: types.RichTextValue,
+        credit: types.RichTextValue = None,
     ) -> None:
         super().__init__()
 
@@ -560,8 +560,8 @@ class InputRichBlockPullQuotation(InputRichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
-        credit: types.RichText | None = None,
+        text: types.RichTextValue,
+        credit: types.RichTextValue = None,
     ) -> None:
         super().__init__()
 
@@ -698,7 +698,7 @@ class InputRichBlockTable(InputRichBlock):
         is_bordered: bool | None = None,
         is_striped: bool | None = None,
         is_compact: bool | None = None,
-        caption: types.RichText | None = None,
+        caption: types.RichTextValue = None,
     ) -> None:
         super().__init__()
 
@@ -747,7 +747,7 @@ class InputRichBlockDetails(InputRichBlock):
 
     def __init__(
         self,
-        summary: types.RichText,
+        summary: types.RichTextValue,
         blocks: list[types.InputRichBlock],
         is_open: bool | None = None,
     ) -> None:
@@ -1177,7 +1177,7 @@ class InputRichBlockThinking(InputRichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ) -> None:
         super().__init__()
 

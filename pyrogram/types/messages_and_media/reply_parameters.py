@@ -102,7 +102,7 @@ class ReplyParameters(Object):
         quote: str | None = None,
         quote_parse_mode: enums.ParseMode | None = None,
         quote_entities: list[types.MessageEntity] | None = None,
-        quote_rich_texts: list[str | list[types.RichText] | types.RichText] | None = None,
+        quote_rich_texts: list[types.RichTextValue] | None = None,
         quote_position: int | None = None,
         checklist_task_id: int | None = None,
         poll_option_id: str | None = None,

@@ -20,7 +20,7 @@
 
 from __future__ import annotations as _annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 import pyrogram
 from pyrogram import raw, types, utils
@@ -74,7 +74,7 @@ class RichText(Object):
         raise NotImplementedError
 
     @staticmethod
-    async def _write(client: pyrogram.Client, text: types.RichText | None) -> raw.base.RichText:
+    async def _write(client: pyrogram.Client, text: types.RichTextValue) -> raw.base.RichText:
         if text is None:
             return raw.types.TextEmpty()
 
@@ -94,7 +94,7 @@ class RichText(Object):
         rich_text: raw.base.RichText,
         users: dict[int, raw.base.User] | None = None,
         chats: dict[int, raw.base.Chat] | None = None,
-    ) -> str | list[RichText] | RichText | None:
+    ) -> RichTextValue:
         users = users or {}
         chats = chats or {}
 
@@ -276,7 +276,7 @@ class RichText(Object):
         # TODO: if isinstance(rich_text, raw.types.TextImage):
 
     @staticmethod
-    def _to_plain_text(text: RichText) -> str:
+    def _to_plain_text(text: RichTextValue) -> str:
         if isinstance(text, str):
             return text
 
@@ -297,6 +297,11 @@ class RichText(Object):
         return ""
 
 
+RichTextValue: TypeAlias = "str | list[RichTextValue] | RichText | None"
+"""A parsed rich text. :meth:`RichText._parse` returns plain text as ``str``,
+concatenated text as a list and ``None`` for an empty or unsupported text."""
+
+
 class RichTextBold(RichText):
     """A bold text.
 
@@ -307,7 +312,7 @@ class RichTextBold(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -327,7 +332,7 @@ class RichTextItalic(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -347,7 +352,7 @@ class RichTextUnderline(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -367,7 +372,7 @@ class RichTextStrikethrough(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -387,7 +392,7 @@ class RichTextSpoiler(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -415,7 +420,7 @@ class RichTextDateTime(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         date: datetime | timedelta,
         date_time_format: str | None = None,
     ):
@@ -475,7 +480,7 @@ class RichTextTextMention(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         user: types.User,
     ):
         super().__init__()
@@ -500,7 +505,7 @@ class RichTextSubscript(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -520,7 +525,7 @@ class RichTextSuperscript(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -540,7 +545,7 @@ class RichTextMarked(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -560,7 +565,7 @@ class RichTextCode(RichText):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -626,7 +631,7 @@ class RichTextUrl(RichText):
             URL of the link.
     """
 
-    def __init__(self, text: types.RichText, url: str):
+    def __init__(self, text: types.RichTextValue, url: str):
         super().__init__()
 
         self.text = text
@@ -652,7 +657,7 @@ class RichTextEmailAddress(RichText):
             The email address.
     """
 
-    def __init__(self, text: types.RichText, email_address: str):
+    def __init__(self, text: types.RichTextValue, email_address: str):
         super().__init__()
 
         self.text = text
@@ -676,7 +681,7 @@ class RichTextPhoneNumber(RichText):
             The phone number.
     """
 
-    def __init__(self, text: types.RichText, phone_number: str):
+    def __init__(self, text: types.RichTextValue, phone_number: str):
         super().__init__()
 
         self.text = text
@@ -700,7 +705,7 @@ class RichTextBankCardNumber(RichText):
             The bank card number.
     """
 
-    def __init__(self, text: types.RichText, bank_card_number: str):
+    def __init__(self, text: types.RichTextValue, bank_card_number: str):
         super().__init__()
 
         self.text = text
@@ -721,7 +726,7 @@ class RichTextMention(RichText):
             The username.
     """
 
-    def __init__(self, text: types.RichText, username: str):
+    def __init__(self, text: types.RichTextValue, username: str):
         super().__init__()
 
         self.text = text
@@ -742,7 +747,7 @@ class RichTextHashtag(RichText):
             The hashtag.
     """
 
-    def __init__(self, text: types.RichText, hashtag: str):
+    def __init__(self, text: types.RichTextValue, hashtag: str):
         super().__init__()
 
         self.text = text
@@ -763,7 +768,7 @@ class RichTextCashtag(RichText):
             The cashtag.
     """
 
-    def __init__(self, text: types.RichText, cashtag: str):
+    def __init__(self, text: types.RichTextValue, cashtag: str):
         super().__init__()
 
         self.text = text
@@ -784,7 +789,7 @@ class RichTextTonAddress(RichText):
             The address.
     """
 
-    def __init__(self, text: types.RichText, address: str):
+    def __init__(self, text: types.RichTextValue, address: str):
         super().__init__()
 
         self.text = text
@@ -805,7 +810,7 @@ class RichTextBotCommand(RichText):
             The bot command.
     """
 
-    def __init__(self, text: types.RichText, bot_command: str):
+    def __init__(self, text: types.RichTextValue, bot_command: str):
         super().__init__()
 
         self.text = text
@@ -843,7 +848,7 @@ class RichTextAnchor(RichText):
             The name of the anchor.
     """
 
-    def __init__(self, text: types.RichText, name: str):
+    def __init__(self, text: types.RichTextValue, name: str):
         super().__init__()
 
         self.text = text
@@ -868,7 +873,7 @@ class RichTextAnchorLink(RichText):
             If the name is empty, then the link brings back to the top of the message.
     """
 
-    def __init__(self, text: types.RichText, anchor_name: str):
+    def __init__(self, text: types.RichTextValue, anchor_name: str):
         super().__init__()
 
         self.text = text
@@ -894,7 +899,7 @@ class RichTextReference(RichText):
             The name of the reference.
     """
 
-    def __init__(self, text: types.RichText, name: str):
+    def __init__(self, text: types.RichTextValue, name: str):
         super().__init__()
 
         self.text = text
@@ -918,7 +923,7 @@ class RichTextReferenceLink(RichText):
             The name of the reference.
     """
 
-    def __init__(self, text: types.RichText, reference_name: str):
+    def __init__(self, text: types.RichTextValue, reference_name: str):
         super().__init__()
 
         self.text = text

@@ -60,7 +60,7 @@ class TextQuote(Object):
         *,
         text: str | None = None,
         entities: list[types.MessageEntity] | None = None,
-        rich_texts: list[str | list[types.RichText] | types.RichText] | None = None,
+        rich_texts: list[types.RichTextValue] | None = None,
         position: int | None = None,
         is_manual: bool | None = None,
     ):

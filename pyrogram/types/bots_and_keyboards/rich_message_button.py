@@ -85,7 +85,7 @@ class RichMessageButton(Object):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         style: enums.ButtonStyle = enums.ButtonStyle.DEFAULT,
         url: str | None = None,
         callback_data: str | bytes | None = None,

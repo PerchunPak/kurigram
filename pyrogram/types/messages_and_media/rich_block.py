@@ -411,8 +411,8 @@ class RichBlockCaption(RichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
-        credit: types.RichText | None = None,
+        text: types.RichTextValue,
+        credit: types.RichTextValue = None,
     ):
         super().__init__()
 
@@ -462,7 +462,7 @@ class RichBlockTableCell(RichBlock):
 
     def __init__(
         self,
-        text: types.RichText | None = None,
+        text: types.RichTextValue = None,
         is_header: bool | None = None,
         colspan: int | None = None,
         rowspan: int | None = None,
@@ -645,7 +645,7 @@ class RichBlockParagraph(RichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
@@ -666,7 +666,7 @@ class RichBlockSectionHeading(RichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         size: int,
     ):
         super().__init__()
@@ -688,7 +688,7 @@ class RichBlockPreformatted(RichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
         language: str | None = None,
     ):
         super().__init__()
@@ -705,7 +705,7 @@ class RichBlockFooter(RichBlock):
             Text of the block.
     """
 
-    def __init__(self, text: types.RichText):
+    def __init__(self, text: types.RichTextValue):
         super().__init__()
 
         self.text = text
@@ -771,7 +771,7 @@ class RichBlockBlockQuotation(RichBlock):
             Credit of the block.
     """
 
-    def __init__(self, blocks: list[types.RichBlock], credit: types.RichText | None = None):
+    def __init__(self, blocks: list[types.RichBlock], credit: types.RichTextValue = None):
         super().__init__()
 
         self.blocks = blocks
@@ -789,7 +789,7 @@ class RichBlockExpandableBlockQuotation(RichBlock):
             Credit of the block.
     """
 
-    def __init__(self, text: types.RichText, credit: types.RichText | None = None):
+    def __init__(self, text: types.RichTextValue, credit: types.RichTextValue = None):
         super().__init__()
 
         self.text = text
@@ -807,7 +807,7 @@ class RichBlockPullQuotation(RichBlock):
             Credit of the block.
     """
 
-    def __init__(self, text: types.RichText, credit: types.RichText | None = None):
+    def __init__(self, text: types.RichTextValue, credit: types.RichTextValue = None):
         super().__init__()
 
         self.text = text
@@ -880,7 +880,7 @@ class RichBlockTable(RichBlock):
         is_bordered: bool | None = None,
         is_striped: bool | None = None,
         is_compact: bool | None = None,
-        caption: types.RichText | None = None,
+        caption: types.RichTextValue = None,
     ):
         super().__init__()
 
@@ -930,7 +930,7 @@ class RichBlockDetails(RichBlock):
 
     def __init__(
         self,
-        summary: types.RichText,
+        summary: types.RichTextValue,
         blocks: list[types.RichBlock],
         is_open: bool | None = None,
     ):
@@ -1153,7 +1153,7 @@ class RichBlockThinking(RichBlock):
 
     def __init__(
         self,
-        text: types.RichText,
+        text: types.RichTextValue,
     ):
         super().__init__()
 
