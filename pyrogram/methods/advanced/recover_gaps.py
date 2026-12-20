@@ -32,7 +32,7 @@ from pyrogram.errors import (
     PersistentTimestampOutdated,
 )
 from pyrogram.storage import UpdateState
-from pyrogram.utils import ZERO_CHANNEL_ID, get_peer_id
+from pyrogram.utils import ZERO_CHANNEL_ID, get_channel_id, get_peer_id, has_left_channel
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -106,6 +106,22 @@ class RecoverGaps:
                         break
                     except (PersistentTimestampOutdated, PersistentTimestampInvalid):
                         continue
+
+                    # Telegram answers for a public channel the user is not in, so a
+                    #  state kept after leaving one would deliver its messages forever.
+                    #  A client stops fetching the difference of a channel it has left.
+                    #  https://core.telegram.org/api/updates
+                    if isinstance(
+                        diff,
+                        (
+                            raw.types.updates.ChannelDifference,
+                            raw.types.updates.ChannelDifferenceTooLong,
+                        ),
+                    ) and has_left_channel(diff.chats, get_channel_id(id)):
+                        log.info("Not a member of %s, dropping its update state", id)
+                        await self.storage.delete_update_state(id)
+                        state_deleted = True
+                        break
 
                     if isinstance(diff, raw.types.updates.DifferenceEmpty):
                         await self.storage.set_update_state(

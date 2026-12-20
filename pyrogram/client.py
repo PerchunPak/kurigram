@@ -1014,6 +1014,11 @@ class Client(Methods):
                     )
 
                 await self.recover_gaps(state_id)
+            elif isinstance(update, raw.types.UpdateChannel):
+                # Telegram sends it when the user leaves a channel, also from another
+                #  device, and the channel is then not to be fetched again on start.
+                if utils.has_left_channel(updates.chats, update.channel_id):
+                    await self.storage.delete_update_state(state_id)
             elif pts is not None or qts is not None:
                 await self.storage.set_update_state(
                     UpdateState(

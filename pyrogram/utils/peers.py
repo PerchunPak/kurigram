@@ -20,9 +20,12 @@
 
 from __future__ import annotations as _annotations
 
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from pyrogram import raw
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 ZERO_SECRET_CHAT_ID = -2000000000000
 ZERO_CHANNEL_ID = -1000000000000
@@ -123,3 +126,23 @@ def get_peer_type(peer_id: int) -> str:
 
 def get_channel_id(peer_id: int) -> int:
     return ZERO_CHANNEL_ID - peer_id
+
+
+def has_left_channel(chats: Iterable[raw.base.Chat], channel_id: int) -> bool:
+    """Tell whether ``chats`` show that the current user is not a member of a channel.
+
+    ``channel_id`` is the raw id. A min constructor carries no reliable ``left`` flag,
+    so it tells nothing, and neither does a list without the channel.
+    https://core.telegram.org/api/min
+    """
+    for chat in chats:
+        if chat.id != channel_id:
+            continue
+
+        if isinstance(chat, raw.types.ChannelForbidden):
+            return True
+
+        if isinstance(chat, raw.types.Channel) and not chat.min:
+            return bool(chat.left)
+
+    return False

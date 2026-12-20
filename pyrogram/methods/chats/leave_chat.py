@@ -21,7 +21,8 @@
 from __future__ import annotations as _annotations
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, utils
+from pyrogram.errors import UserNotParticipant
 
 
 class LeaveChat:
@@ -51,9 +52,17 @@ class LeaveChat:
         peer = await self.resolve_peer(chat_id)
 
         if isinstance(peer, raw.types.InputPeerChannel):
-            return await self.invoke(
-                raw.functions.channels.LeaveChannel(channel=await self.resolve_peer(chat_id))
-            )
+            # Telegram still answers the difference of a public channel the user left, so
+            #  its stored state would keep delivering its messages after every start. It
+            #  goes also when the user had already left, from this device or another.
+            try:
+                r = await self.invoke(raw.functions.channels.LeaveChannel(channel=peer))
+            except UserNotParticipant:
+                await self.storage.delete_update_state(utils.get_peer_id(peer))
+                raise
+
+            await self.storage.delete_update_state(utils.get_peer_id(peer))
+            return r
         elif isinstance(peer, raw.types.InputPeerChat):
             r = await self.invoke(
                 raw.functions.messages.DeleteChatUser(

@@ -57,6 +57,7 @@ from .peers import (
     get_peer_id,
     get_peer_type,
     get_raw_peer_id,
+    has_left_channel,
 )
 from .text import get_first_url, parse_text_entities, parse_text_with_entities, split_text
 
@@ -91,6 +92,7 @@ __all__ = [
     "get_premium_duration_day_count",
     "get_premium_duration_month_count",
     "get_raw_peer_id",
+    "has_left_channel",
     "get_reply_to",
     "itob",
     "jsonvalue_to_obj",
