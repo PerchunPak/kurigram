@@ -47,7 +47,7 @@ class PollOption(Object):
 
         voter_count (``int``, *optional*):
             Number of users that voted for this option.
-            Equals to 0 until you vote.
+            Equals to 0 while the results are hidden, which can last after you vote.
 
         vote_percentage (``int``, *optional*):
             The percentage of votes for this option, 0-100.

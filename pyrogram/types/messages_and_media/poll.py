@@ -171,7 +171,7 @@ class Poll(Object, Update):
         options = []
 
         vote_percentages = Poll.get_vote_percentage(
-            [(results[i].voters if results else 0) for i in range(len(poll.answers))],
+            [(results[i].voters or 0) if results else 0 for i in range(len(poll.answers))],
             media_poll.results.total_voters or 0,
         )
 
@@ -182,7 +182,7 @@ class Poll(Object, Update):
 
             if results:
                 result = results[i]
-                voter_count = result.voters
+                voter_count = result.voters or 0
 
                 if result.chosen:
                     chosen_option_ids.append(i)
