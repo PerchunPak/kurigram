@@ -28,11 +28,14 @@ application never learned that a channel had to be read again.
 
 from __future__ import annotations as _annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Final
+from unittest.mock import AsyncMock
 
 import pytest
 
 from pyrogram import Client, raw, types, utils
+from pyrogram.errors import PersistentTimestampOutdated
 from pyrogram.handlers import ChannelDifferenceTooLongHandler
 from pyrogram.storage import UpdateState
 
@@ -188,6 +191,64 @@ async def test_a_channel_too_long_with_nothing_to_start_from_requests_nothing(
     await client.handle_updates(_channel_too_long(pts=None))
 
     assert telegram.requested_from == []
+
+
+def _difference(*, pts: int, final: bool) -> raw.types.updates.ChannelDifference:
+    return raw.types.updates.ChannelDifference(
+        pts=pts, new_messages=[], other_updates=[], chats=[_channel()], users=[], final=final
+    )
+
+
+@pytest.mark.parametrize("ids", [_PEER_ID, None], ids=["one-channel", "every-state"])
+async def test_an_outdated_answer_is_requested_again(client: Client, ids: int | None) -> None:
+    client.retry_delay = 0
+    client.invoke = AsyncMock(
+        side_effect=[
+            PersistentTimestampOutdated(),
+            PersistentTimestampOutdated(),
+            _difference(pts=_CURRENT_PTS, final=True),
+        ]
+    )
+    await client.storage.set_update_state(UpdateState(_PEER_ID, _LOCAL_PTS, None, None, None))
+
+    await client.recover_gaps(ids)
+
+    assert [call.args[0].pts for call in client.invoke.await_args_list] == [_LOCAL_PTS] * 3
+    [state] = await client.storage.get_update_states(_PEER_ID)
+    assert state.pts == _CURRENT_PTS
+
+
+async def test_a_requested_recovery_that_stays_outdated_raises_and_keeps_its_progress(
+    client: Client,
+) -> None:
+    client.retry_delay = 0
+    client.retries = 2
+    client.invoke = AsyncMock(
+        side_effect=[
+            _difference(pts=_LOCAL_PTS + 1, final=False),
+            *(PersistentTimestampOutdated() for _ in range(client.retries + 1)),
+        ]
+    )
+    await client.storage.set_update_state(UpdateState(_PEER_ID, _LOCAL_PTS, None, None, None))
+
+    with pytest.raises(PersistentTimestampOutdated):
+        await client.recover_gaps(_PEER_ID)
+
+    assert client.invoke.await_count == client.retries + 2
+    [state] = await client.storage.get_update_states(_PEER_ID)
+    assert state.pts == _LOCAL_PTS + 1
+
+
+async def test_a_failed_write_does_not_hide_the_cancellation(
+    client: Client,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await client.storage.set_update_state(UpdateState(_PEER_ID, _LOCAL_PTS, None, None, None))
+    client.invoke = AsyncMock(side_effect=asyncio.CancelledError)
+    monkeypatch.setattr(client.storage, "set_update_state", AsyncMock(side_effect=OSError))
+
+    with pytest.raises(asyncio.CancelledError):
+        await client.recover_gaps()
 
 
 # Telegram's documented maximum for the `limit` of `updates.getChannelDifference`.

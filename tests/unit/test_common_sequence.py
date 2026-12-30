@@ -31,10 +31,12 @@ from __future__ import annotations as _annotations
 
 import asyncio
 from typing import TYPE_CHECKING, Final
+from unittest.mock import AsyncMock
 
 import pytest
 
 from pyrogram import Client, raw
+from pyrogram.errors import PersistentTimestampOutdated
 from pyrogram.storage import UpdateState
 
 if TYPE_CHECKING:
@@ -272,6 +274,21 @@ async def test_a_gap_with_no_state_to_recover_from_applies_the_packet(
 
     assert dispatched == ["types.UpdateUserStatus"]
     assert (await _stored_state(client)).seq == _CURRENT_SEQ
+
+
+async def test_a_gap_that_could_not_be_fetched_stays_open(
+    client: Client,
+    dispatched: list[str],
+) -> None:
+    client.retries = 0
+    client.invoke = AsyncMock(side_effect=PersistentTimestampOutdated)
+
+    with pytest.raises(PersistentTimestampOutdated):
+        await client.handle_updates(_packet(_private_message(_CURRENT_PTS), seq=_CURRENT_SEQ))
+
+    # The next packet finds the same gap and recovers this one with it.
+    assert dispatched == []
+    assert await _stored_state(client) == UpdateState(0, _LOCAL_PTS, None, _LOCAL_DATE, _LOCAL_SEQ)
 
 
 async def test_a_packet_outside_the_sequence_keeps_the_stored_seq(

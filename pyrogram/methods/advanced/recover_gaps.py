@@ -20,6 +20,7 @@
 
 from __future__ import annotations as _annotations
 
+import asyncio
 import logging
 from typing import TYPE_CHECKING
 
@@ -28,8 +29,11 @@ from pyrogram import raw
 from pyrogram.errors import (
     ChannelInvalid,
     ChannelPrivate,
+    FloodPremiumWait,
+    FloodWait,
     PersistentTimestampInvalid,
     PersistentTimestampOutdated,
+    RPCError,
 )
 from pyrogram.storage import UpdateState
 from pyrogram.utils import ZERO_CHANNEL_ID, get_channel_id, get_peer_id, has_left_channel
@@ -38,6 +42,18 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 log = logging.getLogger(__name__)
+
+
+def _is_refused_channel(
+    state_id: int,
+    *,
+    error: BaseException,
+) -> bool:
+    return (
+        state_id < ZERO_CHANNEL_ID
+        and isinstance(error, RPCError)
+        and not isinstance(error, (FloodWait, FloodPremiumWait))
+    )
 
 
 class RecoverGaps:
@@ -70,7 +86,8 @@ class RecoverGaps:
 
             log.info("Started gaps recovering...")
 
-            for local_state in states:
+            # The account's getDifference is what ends a stall, so no channel may stand before it.
+            for local_state in sorted(states, key=lambda state: state.id != 0):
                 id = local_state.id
                 local_pts = local_state.pts
                 local_qts = local_state.qts
@@ -81,7 +98,8 @@ class RecoverGaps:
                 if local_pts is None:
                     continue
 
-                state_deleted = False
+                skip_state = False
+                retries_left = self.retries
 
                 while True:
                     request_pts = local_pts
@@ -102,10 +120,45 @@ class RecoverGaps:
                         )
                     except (ChannelPrivate, ChannelInvalid):
                         await self.storage.delete_update_state(id)
-                        state_deleted = True
+                        skip_state = True
                         break
-                    except (PersistentTimestampOutdated, PersistentTimestampInvalid):
-                        continue
+                    except BaseException as exc:
+                        outdated = isinstance(exc, PersistentTimestampOutdated)
+
+                        # A temporary problem of Telegram. The next pushed update stores its
+                        #  own pts, and the gap before it is then lost for good.
+                        if outdated and retries_left > 0:
+                            retries_left -= 1
+                            await asyncio.sleep(self.retry_delay)
+                            continue
+
+                        # Repeating the same rejected pts here can monopolize the watchdog
+                        #  forever. Keep the progress made so far and try the rest. A caller
+                        #  that asked for this state has to know that its gap is still open.
+                        if isinstance(exc, PersistentTimestampInvalid) or (
+                            outdated and ids is None
+                        ):
+                            log.warning(
+                                "Skipping update recovery for %s at pts %s: %s", id, local_pts, exc
+                            )
+                            break
+
+                        if not outdated and _is_refused_channel(id, error=exc):
+                            # One channel Telegram refuses must not stop the recovery of the rest.
+                            log.warning("Skipping update recovery for %s: %s", id, exc)
+                            break
+
+                        # What was already dispatched stays recovered when the pass ends here.
+                        #  A failed write must not replace a cancellation: the watchdog would
+                        #  go on, and `terminate()` would wait for it forever.
+                        try:
+                            await self.storage.set_update_state(
+                                UpdateState(id, local_pts, local_qts, local_date, local_seq)
+                            )
+                        except Exception:
+                            log.exception("Could not store the update state of %s", id)
+
+                        raise
 
                     # Telegram answers for a public channel the user is not in, so a
                     #  state kept after leaving one would deliver its messages forever.
@@ -120,7 +173,7 @@ class RecoverGaps:
                     ) and has_left_channel(diff.chats, get_channel_id(id)):
                         log.info("Not a member of %s, dropping its update state", id)
                         await self.storage.delete_update_state(id)
-                        state_deleted = True
+                        skip_state = True
                         break
 
                     if isinstance(diff, raw.types.updates.DifferenceEmpty):
@@ -199,7 +252,7 @@ class RecoverGaps:
                     if isinstance(diff, raw.types.updates.DifferenceSlice) and no_progress:
                         break
 
-                if state_deleted:
+                if skip_state:
                     continue
 
                 await self.storage.set_update_state(
